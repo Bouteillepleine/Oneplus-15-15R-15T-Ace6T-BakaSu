@@ -768,7 +768,18 @@ jobs:
               android16-6.12-2025-06) STOCK_SUFFIX="5-gb2a876903b49-ab14541642-4k" ;;
               android16-6.12-2025-09) STOCK_SUFFIX="5-g844001fb8721-ab14552068-4k" ;;
               android16-6.12-2025-12) STOCK_SUFFIX="6-g925a103d123c-ab15898589-4k" ;;
+              android16-6.12-2026-03) STOCK_SUFFIX="6-g5fd39602326e-ab16372235-4k" ;;
               *) STOCK_SUFFIX="" ;;
+            esac
+
+            # 6.12.81/.92 have no OTA; the firmware they flash onto runs .69, so they
+            # report its release and build time. vermagic keeps the real release.
+            case "${KERNEL_BRANCH:-}" in
+              android16-6.12-2026-03) STOCK_UTS_TIME="Thu Sep 17 08:57:15 UTC 2026" ;;
+              android16-6.12-2026-06|android16-6.12-2026-09)
+                STOCK_RELEASE="6.12.69-android16-6-g5fd39602326e-ab16372235-4k"
+                STOCK_UTS_TIME="Thu Sep 17 08:57:15 UTC 2026"
+                ;;
             esac
 
             if [ -n "$STOCK_SUFFIX" ]; then
@@ -792,6 +803,16 @@ jobs:
           fi
 
           echo "KERNEL_SUFFIX=${SUFFIX}" >> "$GITHUB_ENV"
+          echo "STOCK_UTS_TIME=${STOCK_UTS_TIME:-}" >> "$GITHUB_ENV"
+
+          if [ -n "${STOCK_RELEASE:-}" ]; then
+            f=common/init/version-timestamp.c
+            sed -i -e "s|^\(\s*\.release\s*=\s*\)UTS_RELEASE,|\1\"${STOCK_RELEASE}\",|" \
+                   -e "s|\"Linux version \" UTS_RELEASE \" (\"|\"Linux version ${STOCK_RELEASE} (\"|" "$f"
+            [ "$(grep -cF "$STOCK_RELEASE" "$f")" -eq 2 ] || { echo "::error::$f layout changed; stock release not applied"; exit 1; }
+            echo "STOCK_RELEASE=${STOCK_RELEASE}" >> "$GITHUB_ENV"
+            echo "🧬 Reported release: ${STOCK_RELEASE}"
+          fi
 
           apply_suffix() {
             local path="$1"
@@ -978,6 +999,40 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "DURATION_CVE=$(($(date +%s) - STEP_START))s" >> "$GITHUB_ENV"
           echo "✅ CVE backports: ${a} applied · ${p} already present · ${n} n/a"
+
+      - name: Pin KABI for stock OnePlus modules
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # All six devices run the 6.12.69 GKI on the A17 .200 OTA, and their stock
+          # vendor_boot/vendor_dlkm modules were built against it. 2026-06+ breaks three
+          # things those modules rely on: the tegra_mc CRCs arm_smmu.ko imports, the page
+          # refcount post_alloc_hook sets for uxmem_opt.ko/zram.ko, and (.81 only) the
+          # android_vh_sca_migrate_same hook oplus_bsp_sched_ext.ko imports.
+          case "$KERNEL_BRANCH" in
+            android16-6.12-2026-06) PINS="tegra_mc_2026-03 post_alloc_hook_refcount vh_sca_migrate_same" ;;
+            android16-6.12-2026-09) PINS="tegra_mc_2026-03 post_alloc_hook_refcount" ;;
+            *) PINS="" ;;
+          esac
+
+          K="${GITHUB_WORKSPACE}/kernel_workspace/bouton_kernel_patches/common/kabi/${KERNEL_VERSION}"
+          cd kernel_workspace/common
+          for n in $PINS; do
+            p="$K/$n.patch"
+            [ -f "$p" ] || { echo "::error::no KABI pin $n for ${KERNEL_VERSION}"; exit 1; }
+            if patch -p1 -R --dry-run -s -f -F0 < "$p" >/dev/null 2>&1; then echo "$n: already present"; continue; fi
+            patch -p1 -s -f -F0 --no-backup-if-mismatch < "$p" || { echo "::error::KABI pin $n does not apply to common-${KERNEL_BRANCH}"; exit 1; }
+            echo "$n: applied"
+          done
+
+          if [ "$KERNEL_VERSION" = "6.12" ]; then
+            awk '/^(inline )?void post_alloc_hook\(/{f=1} f && /set_page_refcounted\(page\);/{ok=1} f && /^}/{exit} END{exit !ok}' mm/page_alloc.c \
+              || { echo "::error::post_alloc_hook no longer sets the page refcount; stock uxmem_opt.ko/zram.ko would corrupt pages"; exit 1; }
+            echo "post_alloc_hook: sets the page refcount"
+          fi
+
+          echo "KABI_PINS=${PINS:-none}" >> "$GITHUB_ENV"
 
       - name: Apply Patches — BakaSU and SUSFS
         shell: bash
@@ -1893,6 +1948,12 @@ jobs:
 
           INPUT_TIME="${BUILD_TIME}"
 
+          # Left at its default, a release that reports the stock .69 kernel takes the
+          # stock build time too.
+          if [[ -n "${STOCK_UTS_TIME:-}" && "$INPUT_TIME" == "Sun Mar 01 02:03:04 UTC 2026" ]]; then
+            INPUT_TIME="$STOCK_UTS_TIME"
+          fi
+
           if [[ -z "$INPUT_TIME" || "$INPUT_TIME" == "F" || "$INPUT_TIME" == "f" ]]; then
             DATESTR="$(TZ='UTC' date +'%a %b %d %T %Z %Y')"
           else
@@ -2161,6 +2222,45 @@ jobs:
           echo "✅ Kernel build completed at $(date)"
           echo "DURATION_BUILD_KERNEL=$(($(date +%s) - STEP_START))s" >> "$GITHUB_ENV"
 
+      - name: Check stock arm_smmu.ko CRCs
+        if: ${{ contains(fromJSON('["android16-6.12-2026-03","android16-6.12-2026-06","android16-6.12-2026-09"]'), env.KERNEL_BRANCH) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SV=kernel_workspace/bazel-bin/common/kernel_aarch64/vmlinux.symvers
+          if [ ! -f "$SV" ]; then
+            SV="$(find kernel_workspace/bazel-bin/ kernel_workspace/out/ -name vmlinux.symvers 2>/dev/null | head -1)"
+          fi
+          [ -n "$SV" ] && [ -f "$SV" ] || { echo "::error::vmlinux.symvers not found in the build output"; exit 1; }
+          echo "Using ${SV}"
+          mkdir -p symvers && cp "$SV" "symvers/vmlinux-${KERNEL_BRANCH}.symvers"
+
+          # arm_smmu.ko loads in first stage from stock vendor_boot; a CRC miss here
+          # hangs the device at the boot logo.
+          bad=0
+          while read -r sym want; do
+            have="$(awk -v s="$sym" '$2 == s {print $1; exit}' "$SV")"
+            if [ -z "$have" ] || [ "$((have))" -ne "$((want))" ]; then
+              echo "::error::${sym}: CRC ${have:-missing}, stock arm_smmu.ko needs ${want}"
+              bad=1
+            else
+              echo "${sym}: ${have} OK"
+            fi
+          done <<'EOF'
+          devm_tegra_memory_controller_get 0x67b44ae8
+          tegra_mc_probe_device 0x016da55a
+          EOF
+          exit "$bad"
+
+      - name: Upload vmlinux.symvers
+        if: ${{ always() && hashFiles('symvers/*.symvers') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: symvers-${{ env.KERNEL_BRANCH }}
+          path: symvers/
+          retention-days: 14
+
       - name: Trim Bazel disk cache
         if: always()
         shell: bash
@@ -2380,8 +2480,11 @@ jobs:
             > (6.12.58 and newer) will not load the KMI-5 `vendor_dlkm` modules
             > shipped by firmware on 6.12.23 or 6.12.38, and vice versa.
             >
-            > The releases past `2025-12` are AOSP GKI branches no OnePlus OTA has
-            > shipped yet — they boot on KMI-6 firmware but are untested territory.
+            > `6.12.69` is the kernel of the A17 `.200` OTA on all six devices.
+            > `6.12.81` and `6.12.92` have no OnePlus OTA. They are built for that
+            > `.69` firmware: the KABI its stock modules use is pinned back, and they
+            > report the stock `6.12.69` release so Play Integrity keeps passing. The
+            > fixes are device-tested on a OnePlus 15; the other five are CRC-checked only.
             >
             > Only the kernels actually built by this run are attached below.
 
@@ -2554,6 +2657,8 @@ jobs:
           | Kernel Version | \`${TKERNEL_VERSION}\` |
           | Branch | \`common-${KERNEL_BRANCH}\` |
           | Tag | \`${COMMON_TAG:-none}\` |
+          | Reported release | \`${STOCK_RELEASE:-${TKERNEL_VERSION}-${KANDROID_VERSION}-${KERNEL_SUFFIX:-}}\` |
+          | KABI pins | \`${KABI_PINS:-none}\` |
 
           ## BakaSU
 

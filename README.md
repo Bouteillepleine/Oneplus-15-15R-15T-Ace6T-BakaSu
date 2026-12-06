@@ -21,12 +21,20 @@ Image; only the ZIP name differs.
 | `android16-6.12-2025-06` | 6.12.23 | 5 | 15, 15T | 15, 15T |
 | `android16-6.12-2025-09` | 6.12.38 | 5 | 15R, Ace 6T | 15R, Ace 6T |
 | `android16-6.12-2025-12` | 6.12.58 | 6 | Pad 3 Pro, Pad 4 | all six (Sept-2026 OTA) |
-| `android16-6.12-2026-03` | 6.12.69 | 6 | | all six, no OnePlus OTA yet |
-| `android16-6.12-2026-06` | 6.12.81 | 6 | | all six, no OnePlus OTA yet |
-| `android16-6.12-2026-09` | 6.12.92 | 6 | | all six, no OnePlus OTA yet |
+| `android16-6.12-2026-03` | 6.12.69 | 6 | | all six (A17 `.200` OTA) |
+| `android16-6.12-2026-06` | 6.12.81 | 6 | | all six on the `.69` firmware, no OnePlus OTA |
+| `android16-6.12-2026-09` | 6.12.92 | 6 | | all six on the `.69` firmware, no OnePlus OTA |
 
 > ⚠️ **Match the KMI generation to your firmware.** A KMI-6 kernel (6.12.58 and newer) will
 > not load the KMI-5 `vendor_dlkm` modules shipped on 6.12.23 or 6.12.38, and vice versa.
+
+A matching KMI generation is not enough past `2026-03`. Unpatched 6.12.81/.92 do not boot the
+`.69` firmware: stock `arm_smmu.ko` (first stage) fails its tegra_mc CRCs, and OPlus
+`uxmem_opt.ko`/`zram.ko` corrupt pages because `post_alloc_hook` no longer sets the page
+refcount. 6.12.81 also lacks the `android_vh_sca_migrate_same` hook `oplus_bsp_sched_ext.ko`
+imports. Both releases apply the pins in
+[`kernel_patches/common/kabi/6.12`](https://github.com/Bouteillepleine/kernel_patches/tree/main/common/kabi/6.12),
+and every `.69`/`.81`/`.92` build fails if the two `arm_smmu.ko` CRCs drift from stock.
 
 `DEVICE=all` builds one kernel per release, not one per device. `GKI_TAG` pins
 `kernel/common` to an exact AOSP tag (`r54`, or a full `android16-6.12-2026-03_r54`) and
@@ -109,10 +117,12 @@ Fork the repo, open **Actions**, run the workflow, pick a device and options, do
 ## 🔖 Suffix and output
 
 Left empty, `SUFFIX` resolves to the stock OnePlus tail so `uname -r` matches shipped
-firmware, which exists only for the three releases an OTA has shipped (6.12.23, 6.12.38,
-6.12.58). Any other release gets a synthesized tail,
-`<KMI>-g<kernel/common commit>-ab<id>-4k`: correct KMI generation, real upstream commit,
-stable across rebuilds, but not a string any device ever shipped.
+firmware, which exists for the four releases an OTA has shipped (6.12.23, 6.12.38,
+6.12.58, 6.12.69). 6.12.81 and 6.12.92 keep a synthesized tail,
+`<KMI>-g<kernel/common commit>-ab<id>-4k`, for vermagic, but `uname` and `/proc/version`
+report the stock `6.12.69-android16-6-g5fd39602326e-ab16372235-4k`: the real .92 release
+string failed Play Integrity on that firmware in testing. With `BUILD_TIME` left at its default, .69/.81/.92 also
+take the stock build time, `Thu Sep 17 08:57:15 UTC 2026`.
 
 ZIP name: `AK3_BakaSU_<ksuver>_<SUSFS-ver|noSUSFS>_<devices>_<kernel>[_LSM].zip`, for example
 `AK3_BakaSU_43000_SUSFS-v2.3.0_OnePlus15-15T_6.12.23.zip`. The kernel version is part of the
