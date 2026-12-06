@@ -36,6 +36,12 @@ imports. Both releases apply the pins in
 [`kernel_patches/common/kabi/6.12`](https://github.com/Bouteillepleine/kernel_patches/tree/main/common/kabi/6.12),
 and every `.69`/`.81`/`.92` build fails if the two `arm_smmu.ko` CRCs drift from stock.
 
+> [!NOTE]
+> **6.12.81 and 6.12.92 report the same `uname` as 6.12.69.** With `SUFFIX` and `BUILD_TIME`
+> left at their defaults, `uname -r`, `uname -v` and `/proc/version` show the stock `6.12.69-android16-6-g5fd39602326e-ab16372235-4k`, built
+> `Thu Sep 17 08:57:15 UTC 2026`, so Play Integrity is not compromised on OnePlus phones.
+> The kernel underneath is still 6.12.81 or 6.12.92.
+
 `DEVICE=all` builds one kernel per release, not one per device. `GKI_TAG` pins
 `kernel/common` to an exact AOSP tag (`r54`, or a full `android16-6.12-2026-03_r54`) and
 fails if it does not resolve. `2025-07` and `2025-08` are not offered: Google deleted the

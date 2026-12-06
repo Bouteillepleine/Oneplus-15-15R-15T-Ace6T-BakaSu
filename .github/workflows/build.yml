@@ -2512,11 +2512,16 @@ jobs:
             >
             > `6.12.69` is the kernel of the A17 `.200` OTA on all six devices.
             > `6.12.81` and `6.12.92` have no OnePlus OTA. They are built for that
-            > `.69` firmware: the KABI its stock modules use is pinned back, and they
-            > report the stock `6.12.69` release so Play Integrity keeps passing. The
+            > `.69` firmware, with the KABI its stock modules use pinned back. The
             > fixes are device-tested on a OnePlus 15; the other five are CRC-checked only.
             >
             > Only the kernels actually built by this run are attached below.
+
+            > [!NOTE]
+            > **6.12.81 and 6.12.92 report the same `uname` as 6.12.69**:
+            > `6.12.69-android16-6-g5fd39602326e-ab16372235-4k`, built
+            > `Thu Sep 17 08:57:15 UTC 2026`, so Play Integrity is not compromised on
+            > OnePlus phones. The kernel underneath is still 6.12.81 or 6.12.92.
 
             | Property | Value |
             |----------|-------|
