@@ -1926,7 +1926,6 @@ jobs:
 
           if [[ "$CPU" == sm* && "${NETFILTER_ENABLED}" = "1" ]]; then
             echo "# === Netfilter / IPSet ===" >> "$CONFIG_FILE"
-            append_config "CONFIG_BPF_STREAM_PARSER=y"
             append_config "CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y"
             append_config "CONFIG_NETFILTER_XT_SET=y"
             append_config "CONFIG_IP_SET=y"
@@ -2252,7 +2251,7 @@ jobs:
           echo "✅ Kernel build completed at $(date)"
           echo "DURATION_BUILD_KERNEL=$(($(date +%s) - STEP_START))s" >> "$GITHUB_ENV"
 
-      - name: Check stock arm_smmu.ko CRCs
+      - name: Check stock module CRCs
         if: ${{ contains(fromJSON('["android16-6.12-2026-03","android16-6.12-2026-06","android16-6.12-2026-09"]'), env.KERNEL_BRANCH) }}
         shell: bash
         run: |
@@ -2266,22 +2265,22 @@ jobs:
           echo "Using ${SV}"
           mkdir -p symvers && cp "$SV" "symvers/vmlinux-${KERNEL_BRANCH}.symvers"
 
-          # arm_smmu.ko loads in first stage from stock vendor_boot; a CRC miss here
-          # hangs the device at the boot logo.
-          bad=0
-          while read -r sym want; do
-            have="$(awk -v s="$sym" '$2 == s {print $1; exit}' "$SV")"
-            if [ -z "$have" ] || [ "$((have))" -ne "$((want))" ]; then
-              echo "::error::${sym}: CRC ${have:-missing}, stock arm_smmu.ko needs ${want}"
-              bad=1
-            else
-              echo "${sym}: ${have} OK"
-            fi
-          done <<'EOF'
-          devm_tegra_memory_controller_get 0x67b44ae8
-          tegra_mc_probe_device 0x016da55a
-          EOF
-          exit "$bad"
+          # Every vmlinux symbol the stock A17 .200 modules import, on all six devices.
+          # A miss keeps that module from loading; arm_smmu.ko (first stage) hangs
+          # the boot logo, bluetooth.ko kills Bluetooth.
+          TABLE="${GITHUB_WORKSPACE}/kernel_workspace/bouton_kernel_patches/common/kabi/${KERNEL_VERSION}/stock-a17-200.crcs"
+          [ -f "$TABLE" ] || { echo "::error::${TABLE} not found"; exit 1; }
+          awk -F'\t' '
+            NR == FNR { crc[$2] = tolower($1); next }
+            /^#/ || NF < 3 { next }
+            { n++ }
+            !($1 in crc) { printf "::error::%s: not exported, stock %s needs %s\n", $1, $3, $2; bad++; next }
+            crc[$1] != tolower($2) { printf "::error::%s: CRC %s, stock %s needs %s\n", $1, crc[$1], $3, $2; bad++ }
+            END {
+              if (n == 0) { print "::error::empty stock CRC table"; exit 1 }
+              printf "%d stock imports checked, %d bad\n", n, bad
+              exit (bad ? 1 : 0)
+            }' "$SV" "$TABLE"
 
       - name: Upload vmlinux.symvers
         if: ${{ always() && hashFiles('symvers/*.symvers') != '' }}

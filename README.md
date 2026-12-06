@@ -34,7 +34,9 @@ A matching KMI generation is not enough past `2026-03`. Unpatched 6.12.81/.92 do
 refcount. 6.12.81 also lacks the `android_vh_sca_migrate_same` hook `oplus_bsp_sched_ext.ko`
 imports. Both releases apply the pins in
 [`kernel_patches/common/kabi/6.12`](https://github.com/Bouteillepleine/kernel_patches/tree/main/common/kabi/6.12),
-and every `.69`/`.81`/`.92` build fails if the two `arm_smmu.ko` CRCs drift from stock.
+and every `.69`/`.81`/`.92` build fails if any symbol the stock `.200` modules import from
+the kernel changes CRC or goes missing
+([`stock-a17-200.crcs`](https://github.com/Bouteillepleine/kernel_patches/blob/main/common/kabi/6.12/stock-a17-200.crcs)).
 
 > [!NOTE]
 > **6.12.81 and 6.12.92 report the same `uname` as 6.12.69.** With `SUFFIX` and `BUILD_TIME`
