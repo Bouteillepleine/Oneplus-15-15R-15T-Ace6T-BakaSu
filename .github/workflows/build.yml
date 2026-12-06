@@ -1203,6 +1203,35 @@ jobs:
             fi
           }
 
+          # susfs4ksu eb82180 (2026-12-05) loops over ksu_susfs_prefixes in
+          # scripts/kallsyms.c is_ignored_symbol() with a `p` only 5.10-6.1 declare
+          # there, so HOSTCC scripts/kallsyms fails on 6.6/6.12. Let the loop declare
+          # its own; this stands down once upstream declares it.
+          fix_susfs_kallsyms_p() {
+            local f="./scripts/kallsyms.c"
+            [ -f "$f" ] || return 0
+            python3 -I - "$f" <<'PY'
+          import re, sys
+          path = sys.argv[1]
+          s = open(path).read()
+          loop = 'for (p = ksu_susfs_prefixes; *p; p++)'
+          m = re.search(r'\n[^\n]*\bis_ignored_symbol\s*\([^)]*\)\s*\{', s)
+          if not m or loop not in s:
+              sys.exit(0)
+          start = end = m.end()
+          depth = 1
+          while depth and end < len(s):
+              depth += {'{': 1, '}': -1}.get(s[end], 0)
+              end += 1
+          body = s[start:end]
+          if loop not in body or re.search(r'\bconst\s+char\s*\*\s*(?:const\s+)?\*\s*p\s*[;=]', body):
+              sys.exit(0)
+          body = body.replace(loop, 'for (const char * const *p = ksu_susfs_prefixes; *p; p++)')
+          open(path, 'w').write(s[:start] + body + s[end:])
+          print('✅ scripts/kallsyms.c: the ksu_susfs_prefixes loop now declares p')
+          PY
+          }
+
           # susfs4ksu 9c9f19d (2026-10-19) re-synced with official KernelSU, and its
           # fs/exec.c hunks now call ksu_setup_preinit_file() and
           # ksu_preinit_handle_post_execveat() behind #ifndef KSU_NO_PREINIT.
@@ -1527,6 +1556,7 @@ jobs:
             fix_susfs_priority_uid_filter
             fix_susfs_ksu_no_preinit
             fix_susfs_selinux_hide_owner
+            fix_susfs_kallsyms_p
 
             if [ "${{ inputs.XUS_FIX }}" = "true" ]; then
               apply_patch_safe "../../Action-Build/patches/No_5uS.patch" "No_5uS Fix" || true
