@@ -1791,9 +1791,9 @@ jobs:
           set -euo pipefail
           STEP_START=$(date +%s)
 
-          TWEAKS_SRC="${GITHUB_WORKSPACE}/kernel_workspace/wild_kernel_patches"
+          TWEAKS_SRC="${GITHUB_WORKSPACE}/kernel_workspace/bouton_kernel_patches"
           [ -d "$TWEAKS_SRC" ] || \
-            git clone --depth=1 https://github.com/WildKernels/kernel_patches.git "$TWEAKS_SRC"
+            git clone --depth=1 https://github.com/Bouteillepleine/kernel_patches.git "$TWEAKS_SRC"
 
           cd "${GITHUB_WORKSPACE}/kernel_workspace/common"
 
